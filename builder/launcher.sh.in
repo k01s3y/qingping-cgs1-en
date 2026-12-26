@@ -1,0 +1,55 @@
+#!/bin/sh
+# Use SnowApp's built-in languages. Only the first launch selects English.
+set -u
+base=/data/custom/cgs1-ui
+stock=/data/custom/cgs1-setup/stock/SnowApp
+cfg=/data/etc/setting.ini
+cfg_tmp=/data/etc/.setting.ui.$$
+original_mask=$(umask)
+umask 077
+
+matches() {
+    [ -f "$1" ] && [ "$(sha256sum "$1" | cut -d ' ' -f 1)" = "$2" ]
+}
+
+fallback() {
+    rm -f "$cfg_tmp"
+    umask "$original_mask"
+    echo 'CGS1: custom UI unavailable, trying original application' >&2
+    if [ -x "$stock" ] && matches "$stock" '@STOCK_SHA256@'; then
+        exec "$stock" "$@"
+    fi
+    echo 'CGS1: original application unavailable or damaged' >&2
+    exit 41
+}
+
+[ -x "$base/SnowApp" ] && matches "$base/SnowApp" '@APP_SHA256@' || fallback "$@"
+if [ -f "$base/first-run" ]; then
+    input=/dev/null
+    if [ -f "$cfg" ]; then
+        cp -p "$cfg" "$cfg_tmp" || fallback "$@"
+        input=$cfg
+    fi
+    awk '
+        /^[[:space:]]*\[/ {
+            if (app && !written) { print "language=4096"; written=1 }
+            app=($0 ~ /^[[:space:]]*\[application\][[:space:]]*$/)
+            if (app) seen=1
+        }
+        app && /^[[:space:]]*language[[:space:]]*=/ {
+            print "language=4096"
+            written=1
+            next
+        }
+        { print }
+        END {
+            if (!seen) print "[application]"
+            if (!written) print "language=4096"
+        }' "$input" >"$cfg_tmp" || fallback "$@"
+    mv -f "$cfg_tmp" "$cfg" || fallback "$@"
+    rm -f "$base/first-run" || fallback "$@"
+fi
+umask "$original_mask"
+/bin/sh /data/custom/cgs1-weather/start-weather.sh || :
+/bin/sh /data/custom/cgs1-news/start-news.sh || :
+exec "$base/SnowApp" "$@"
